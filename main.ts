@@ -1,34 +1,43 @@
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+// Mask API tokens, e-mail addresses and card numbers in a log file.
+// Latin-1 decoding keeps every other byte exactly as it was, and the
+// three replacements run in the order the brief fixes: keys first,
+// then e-mail, then cards, so an earlier mask is never re-matched.
 
-// Latin-1 maps bytes 0-255 one-to-one, so UTF-8 input round-trips byte-for-byte
-// while the ASCII-only patterns (and \b, whose word chars are ASCII) behave
-// exactly as specified. Three whole-text replaces, in the brief's order.
-const KEY = /(?:[sp]k|mfk)_[A-Za-z0-9_-]{12,}/g; // == (sk|pk|mfk)_...
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
-const CARD = /\b\d{4}[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b/g; // unrolled, same language
+import { readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+
+const KEY_RE = /(sk|pk|mfk)_[A-Za-z0-9_-]{12,}/g;
+const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+const CARD_RE = /\b(?:\d{4}[- ]?){3}\d{4}\b/g;
 
 function redact(text: string): string {
-  // Cheap necessary-condition guards: a key needs "k_", an email "@",
-  // a card a digit. Present early they cost ~nothing; absent they skip
-  // a full regex scan (the email scan is the expensive one).
-  if (text.includes("k_")) text = text.replace(KEY, "[KEY]");
-  if (text.includes("@")) text = text.replace(EMAIL, "[EMAIL]");
-  if (/\d/.test(text)) text = text.replace(CARD, "[CARD]");
-  return text;
+  let out = text;
+  if (out.includes("_")) out = out.replace(KEY_RE, "[KEY]");
+  if (out.includes("@")) out = out.replace(EMAIL_RE, "[EMAIL]");
+  if (/[0-9]/.test(out)) out = out.replace(CARD_RE, "[CARD]");
+  return out;
 }
 
-let name: string | undefined;
-try {
-  name = readdirSync("/input")[0];
-} catch {
-  name = undefined;
+function inputFile(): string | null {
+  try {
+    const names = readdirSync("/input").filter((n) => n.endsWith(".in"));
+    names.sort();
+    return names.length ? names[0] : null;
+  } catch {
+    return null;
+  }
 }
 
-if (name !== undefined) {
-  const text = readFileSync("/input/" + name, "latin1");
-  const id = name.endsWith(".in") ? name.slice(0, -3) : name;
-  writeFileSync("/output/" + id + ".out", redact(text), "latin1");
+const name = inputFile();
+if (name) {
+  const raw = readFileSync(`/input/${name}`, "latin1");
+  mkdirSync("/output", { recursive: true });
+  const stem = name.slice(0, -3);
+  writeFileSync(`/output/${stem}.out`, redact(raw), "latin1");
 } else {
-  // Local sample check only: grading always provides /input.
-  process.stdout.write(redact(readFileSync(0, "latin1")), "latin1");
+  const chunks: Buffer[] = [];
+  process.stdin.on("data", (c) => chunks.push(c as Buffer));
+  process.stdin.on("end", () => {
+    const raw = Buffer.concat(chunks).toString("latin1");
+    process.stdout.write(Buffer.from(redact(raw), "latin1"));
+  });
 }
